@@ -531,6 +531,10 @@
                             <i class="ph ph-download-simple text-lg"></i>
                             <span id="downloadBtnLabel">Download Excel Leger</span>
                         </button>
+                        <button onclick="downloadAllClassesDocument()" class="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2.5 rounded-xl shadow-sm transition-all active:scale-95">
+                            <i class="ph ph-files text-lg"></i>
+                            <span id="downloadAllBtnLabel">Download Semua Kelas (1 File)</span>
+                        </button>
                     </div>
                 </div>
 
@@ -1027,17 +1031,435 @@
             }
         }
 
-        // ==================== IDENTITAS & LOGO ====================
-        function handleLogoUpload(event, type) {
-            const file = event.target.files[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                const dataUrl = e.target.result;
-                applyLogoToUI(type, dataUrl);
-                showAlert('Logo Disimpan', `Logo ${type === 'pemda' ? 'Pemda' : 'Sekolah'} tersimpan & tetap tampil saat berpindah akun.`, 'success');
+        function downloadAllClassesDocument() {
+            const docType = document.getElementById('printDocType').value;
+            if (docType === 'serahterima') {
+                downloadAllSerahTerimaExcel();
+            } else {
+                downloadAllLegerExcel();
+            }
+        }
+
+        // Helper: Cari info Wali Kelas berdasarkan nama kelas
+        function getWaliByKelas(kelas) {
+            const k = String(kelas || '').trim().toUpperCase();
+            const found = waliKelasList.find(w => w.kelas.toUpperCase() === k);
+            return found || { nama: '-', nip: '-' };
+        }
+
+        // ==================== DOWNLOAD SEMUA KELAS (1 FILE EXCEL MULTI-SHEET) ====================
+        async function downloadAllLegerExcel() {
+            const kelasKeys = Object.keys(legerByKelas)
+                .filter(k => legerByKelas[k] && legerByKelas[k].students && legerByKelas[k].students.length > 0)
+                .sort(compareKelas);
+
+            if (kelasKeys.length === 0) {
+                showAlert('Belum Ada Data', 'Belum ada satu pun kelas yang memiliki data leger untuk diunduh.', 'error');
+                return;
+            }
+
+            const workbook = new ExcelJS.Workbook();
+            const sekolah = document.getElementById('metaSekolah').value.trim();
+            const semester = document.getElementById('metaSemester').value;
+            const tahun = document.getElementById('metaTahun').value.trim();
+            const kepsek = document.getElementById('metaKepsek').value.trim();
+            const nipKepsek = document.getElementById('metaNipKepsek').value.trim();
+            const tanggal = document.getElementById('metaTanggal').value.trim();
+            const sortBy = document.getElementById('sortSelect').value;
+
+            const thinBorder = {
+                top: { style: 'thin' }, left: { style: 'thin' },
+                bottom: { style: 'thin' }, right: { style: 'thin' }
             };
-            reader.readAsDataURL(file);
+            const greenFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD7E3BC' } };
+
+            let pemdaImgId = null;
+            let sekolahImgId = null;
+            if (logoPemdaDataUrl) {
+                const ext = logoPemdaDataUrl.includes('jpeg') || logoPemdaDataUrl.includes('jpg') ? 'jpeg' : 'png';
+                pemdaImgId = workbook.addImage({ base64: logoPemdaDataUrl, extension: ext });
+            }
+            if (logoSekolahDataUrl) {
+                const ext = logoSekolahDataUrl.includes('jpeg') || logoSekolahDataUrl.includes('jpg') ? 'jpeg' : 'png';
+                sekolahImgId = workbook.addImage({ base64: logoSekolahDataUrl, extension: ext });
+            }
+
+            kelasKeys.forEach(kelas => {
+                const entry = legerByKelas[kelas];
+                const subCols = entry.subjectColumns || [];
+                const eksCols = entry.ekskulColumns || [];
+                const students = entry.students || [];
+                const wk = getWaliByKelas(kelas);
+
+                const safeSheetName = kelas.replace(/[\\/?*[\]:]/g, '-').substring(0, 31);
+                const worksheet = workbook.addWorksheet(safeSheetName, {
+                    pageSetup: {
+                        paperSize: 14,
+                        orientation: 'landscape',
+                        fitToPage: true,
+                        fitToWidth: 1,
+                        fitToHeight: 0,
+                        margins: { left: 0.2, right: 0.2, top: 0.2, bottom: 0.2, header: 0.1, footer: 0.1 }
+                    }
+                });
+
+                const totalCols = 3 + subCols.length + 2 + 3 + eksCols.length;
+                worksheet.getRow(1).height = 34;
+                worksheet.getRow(2).height = 30;
+                worksheet.getRow(3).height = 30;
+
+                if (pemdaImgId !== null) {
+                    worksheet.addImage(pemdaImgId, { tl: { col: 1.5, row: 0.15 }, ext: { width: 62, height: 62 } });
+                }
+                if (sekolahImgId !== null) {
+                    worksheet.addImage(sekolahImgId, { tl: { col: Math.max(totalCols - 3.2, 4), row: 0.15 }, ext: { width: 62, height: 62 } });
+                }
+
+                worksheet.mergeCells(1, 1, 1, totalCols);
+                worksheet.getCell(1, 1).value = 'LEGER NILAI SISWA';
+                worksheet.getCell(1, 1).font = { bold: true, size: 18 };
+                worksheet.getCell(1, 1).alignment = { horizontal: 'center', vertical: 'middle' };
+
+                worksheet.mergeCells(2, 1, 2, totalCols);
+                worksheet.getCell(2, 1).value = sekolah;
+                worksheet.getCell(2, 1).font = { bold: true, size: 16 };
+                worksheet.getCell(2, 1).alignment = { horizontal: 'center', vertical: 'middle' };
+
+                worksheet.mergeCells(3, 1, 3, totalCols);
+                worksheet.getCell(3, 1).value = `TAHUN AJARAN ${tahun}`;
+                worksheet.getCell(3, 1).font = { bold: true, size: 14 };
+                worksheet.getCell(3, 1).alignment = { horizontal: 'center', vertical: 'middle' };
+                for (let c = 1; c <= totalCols; c++) worksheet.getCell(3, c).border = { bottom: { style: 'double' } };
+
+                worksheet.getRow(5).height = 24;
+                worksheet.getRow(6).height = 24;
+                worksheet.mergeCells(5, 1, 5, 2);
+                worksheet.getCell(5, 1).value = 'SEMESTER';
+                worksheet.getCell(5, 1).font = { name: 'Calibri', bold: true, size: 12 };
+                worksheet.getCell(5, 3).value = `: ${semester.toUpperCase()}`;
+                worksheet.getCell(5, 3).font = { name: 'Calibri', bold: true, size: 12 };
+
+                worksheet.mergeCells(6, 1, 6, 2);
+                worksheet.getCell(6, 1).value = 'WALI KELAS';
+                worksheet.getCell(6, 1).font = { name: 'Calibri', bold: true, size: 12 };
+                worksheet.getCell(6, 3).value = `: ${wk.nama.toUpperCase()}`;
+                worksheet.getCell(6, 3).font = { name: 'Calibri', bold: true, size: 12 };
+
+                const kelasLabelStart = Math.max(totalCols - 4, 4);
+                const kelasValStart = Math.max(totalCols - 2, 6);
+                worksheet.mergeCells(5, kelasLabelStart, 6, kelasValStart - 1);
+                worksheet.getCell(5, kelasLabelStart).value = 'KELAS:';
+                worksheet.getCell(5, kelasLabelStart).font = { bold: true, size: 14 };
+                worksheet.getCell(5, kelasLabelStart).alignment = { horizontal: 'right', vertical: 'middle' };
+
+                worksheet.mergeCells(5, kelasValStart, 6, totalCols);
+                const kelasCell = worksheet.getCell(5, kelasValStart);
+                kelasCell.value = kelas;
+                kelasCell.font = { bold: true, size: 16 };
+                kelasCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
+                kelasCell.alignment = { horizontal: 'center', vertical: 'middle' };
+                for (let r = 5; r <= 6; r++) {
+                    for (let c = kelasValStart; c <= totalCols; c++) worksheet.getCell(r, c).border = thinBorder;
+                }
+
+                worksheet.getRow(8).height = 26;
+                worksheet.getRow(9).height = 110;
+                worksheet.pageSetup.printTitlesRow = '8:9';
+
+                worksheet.mergeCells(8, 1, 9, 1); worksheet.getCell(8, 1).value = 'NO';
+                worksheet.mergeCells(8, 2, 9, 2); worksheet.getCell(8, 2).value = 'NIS';
+                worksheet.mergeCells(8, 3, 9, 3); worksheet.getCell(8, 3).value = 'NAMA PESERTA DIDIK';
+
+                const mapelStartCol = 4;
+                const mapelEndCol = mapelStartCol + subCols.length + 1;
+                worksheet.mergeCells(8, mapelStartCol, 8, mapelEndCol);
+                worksheet.getCell(8, mapelStartCol).value = 'NILAI RAPOR MATA PELAJARAN';
+
+                subCols.forEach((s, i) => {
+                    worksheet.getCell(9, mapelStartCol + i).value = s.name;
+                    worksheet.getCell(9, mapelStartCol + i).alignment = { textRotation: 90, horizontal: 'center', vertical: 'middle' };
+                });
+                worksheet.getCell(9, mapelEndCol - 1).value = 'Rata-rata';
+                worksheet.getCell(9, mapelEndCol - 1).alignment = { textRotation: 90, horizontal: 'center', vertical: 'middle' };
+                worksheet.getCell(9, mapelEndCol).value = 'Rank';
+                worksheet.getCell(9, mapelEndCol).alignment = { textRotation: 90, horizontal: 'center', vertical: 'middle' };
+
+                const absStartCol = mapelEndCol + 1;
+                worksheet.mergeCells(8, absStartCol, 8, absStartCol + 2);
+                worksheet.getCell(8, absStartCol).value = 'ABSENSI';
+                worksheet.getCell(9, absStartCol).value = 'S';
+                worksheet.getCell(9, absStartCol + 1).value = 'I';
+                worksheet.getCell(9, absStartCol + 2).value = 'A';
+
+                if (eksCols.length > 0) {
+                    const eksStartCol = absStartCol + 3;
+                    worksheet.mergeCells(8, eksStartCol, 8, eksStartCol + eksCols.length - 1);
+                    worksheet.getCell(8, eksStartCol).value = 'EKSTRA KURIKULER';
+                    eksCols.forEach((e, i) => {
+                        worksheet.getCell(9, eksStartCol + i).value = e.name;
+                        worksheet.getCell(9, eksStartCol + i).alignment = { textRotation: 90, horizontal: 'center', vertical: 'middle', wrapText: true };
+                    });
+                }
+
+                const eksStartColCheck = absStartCol + 3;
+                for (let r = 8; r <= 9; r++) {
+                    for (let c = 1; c <= totalCols; c++) {
+                        const cell = worksheet.getCell(r, c);
+                        const isEkskulHeader = r === 9 && eksCols.length > 0 && c >= eksStartColCheck;
+                        cell.fill = greenFill;
+                        cell.font = { name: 'Calibri', bold: true, size: isEkskulHeader ? 9 : 11 };
+                        cell.border = thinBorder;
+                        if (!cell.alignment || cell.alignment.textRotation !== 90) {
+                            cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                        }
+                    }
+                }
+
+                let exportList = [...students];
+                if (sortBy === 'ranking') exportList.sort((a, b) => a.rank - b.rank || a.nama.localeCompare(b.nama));
+                else if (sortBy === 'nama') exportList.sort((a, b) => a.nama.localeCompare(b.nama));
+                else exportList.sort((a, b) => a.originalOrder - b.originalOrder);
+
+                const startDataRow = 10;
+                exportList.forEach((student, idx) => {
+                    const rowNum = startDataRow + idx;
+                    const row = worksheet.getRow(rowNum);
+                    row.height = 33;
+                    row.customHeight = true;
+
+                    row.getCell(1).value = idx + 1;
+                    row.getCell(2).value = student.nis;
+                    row.getCell(3).value = student.nama;
+
+                    subCols.forEach((s, i) => {
+                        const v = student.scores[s.name];
+                        row.getCell(mapelStartCol + i).value = v !== null && v !== undefined ? v : '';
+                    });
+
+                    row.getCell(mapelEndCol - 1).value = Number((student.average || 0).toFixed(2));
+                    row.getCell(mapelEndCol - 1).numFmt = '0.00';
+                    row.getCell(mapelEndCol).value = student.rank;
+                    row.getCell(absStartCol).value = student.absensi ? student.absensi.S : 0;
+                    row.getCell(absStartCol + 1).value = student.absensi ? student.absensi.I : 0;
+                    row.getCell(absStartCol + 2).value = student.absensi ? student.absensi.A : 0;
+
+                    eksCols.forEach((e, i) => {
+                        row.getCell(absStartCol + 3 + i).value = (student.ekskul && student.ekskul[e.name]) || '';
+                    });
+
+                    for (let c = 1; c <= totalCols; c++) {
+                        const cell = row.getCell(c);
+                        cell.border = thinBorder;
+                        cell.font = { name: 'Calibri', size: 11, bold: c === mapelEndCol };
+                        cell.alignment = { horizontal: c === 3 ? 'left' : 'center', vertical: 'middle' };
+                    }
+
+                    if (idx + 1 === 25 && exportList.length > 25) row.addPageBreak();
+                });
+
+                const signRow = startDataRow + exportList.length + 2;
+                worksheet.getCell(signRow, 2).value = 'Mengetahui,';
+                worksheet.getCell(signRow + 1, 2).value = 'Kepala Sekolah';
+                worksheet.getCell(signRow + 5, 2).value = kepsek;
+                worksheet.getCell(signRow + 5, 2).font = { bold: true, underline: true };
+                worksheet.getCell(signRow + 6, 2).value = `NIP. ${nipKepsek}`;
+
+                const rightSignCol = Math.max(totalCols - 4, 6);
+                worksheet.getCell(signRow, rightSignCol).value = tanggal;
+                worksheet.getCell(signRow + 1, rightSignCol).value = 'Wali Kelas';
+                worksheet.getCell(signRow + 5, rightSignCol).value = wk.nama;
+                worksheet.getCell(signRow + 5, rightSignCol).font = { bold: true, underline: true };
+                worksheet.getCell(signRow + 6, rightSignCol).value = `NIP. ${wk.nip}`;
+
+                worksheet.getColumn(1).width = 5;
+                worksheet.getColumn(2).width = 13;
+                worksheet.getColumn(3).width = 30;
+                subCols.forEach((_, i) => worksheet.getColumn(mapelStartCol + i).width = 4);
+                worksheet.getColumn(mapelEndCol - 1).width = 6.5;
+                worksheet.getColumn(mapelEndCol).width = 4.5;
+                worksheet.getColumn(absStartCol).width = 4.5;
+                worksheet.getColumn(absStartCol + 1).width = 4.5;
+                worksheet.getColumn(absStartCol + 2).width = 4.5;
+                eksCols.forEach((_, i) => worksheet.getColumn(absStartCol + 3 + i).width = 5);
+            });
+
+            const buffer = await workbook.xlsx.writeBuffer();
+            const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Leger_Nilai_SEMUA_KELAS_${tahun.replace(/[/\\s]+/g, '-')}.xlsx`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showAlert('Berhasil Diunduh', `${kelasKeys.length} kelas digabung ke dalam 1 file Excel Leger (${kelasKeys.join(', ')}).`, 'success');
+        }
+
+        async function downloadAllSerahTerimaExcel() {
+            const kelasKeys = Object.keys(legerByKelas)
+                .filter(k => legerByKelas[k] && legerByKelas[k].students && legerByKelas[k].students.length > 0)
+                .sort(compareKelas);
+
+            if (kelasKeys.length === 0) {
+                showAlert('Belum Ada Data', 'Belum ada satu pun kelas yang memiliki data siswa untuk diunduh.', 'error');
+                return;
+            }
+
+            const workbook = new ExcelJS.Workbook();
+            const sekolah = document.getElementById('metaSekolah').value.trim();
+            const semester = document.getElementById('metaSemester').value.toUpperCase();
+            const tahun = document.getElementById('metaTahun').value.trim();
+            const tanggal = document.getElementById('metaTanggal').value.trim();
+            const thinBorder = {
+                top: { style: 'thin' }, left: { style: 'thin' },
+                bottom: { style: 'thin' }, right: { style: 'thin' }
+            };
+
+            let pemdaImgId = null;
+            let sekolahImgId = null;
+            if (logoPemdaDataUrl) {
+                const ext = logoPemdaDataUrl.includes('jpeg') || logoPemdaDataUrl.includes('jpg') ? 'jpeg' : 'png';
+                pemdaImgId = workbook.addImage({ base64: logoPemdaDataUrl, extension: ext });
+            }
+            if (logoSekolahDataUrl) {
+                const ext = logoSekolahDataUrl.includes('jpeg') || logoSekolahDataUrl.includes('jpg') ? 'jpeg' : 'png';
+                sekolahImgId = workbook.addImage({ base64: logoSekolahDataUrl, extension: ext });
+            }
+
+            kelasKeys.forEach(kelas => {
+                const entry = legerByKelas[kelas];
+                const list = [...(entry.students || [])].sort((a, b) => a.originalOrder - b.originalOrder);
+                const wk = getWaliByKelas(kelas);
+
+                const safeSheetName = kelas.replace(/[\\/?*[\]:]/g, '-').substring(0, 31);
+                const worksheet = workbook.addWorksheet(safeSheetName, {
+                    pageSetup: {
+                        paperSize: 14,
+                        orientation: 'portrait',
+                        fitToPage: true,
+                        fitToWidth: 1,
+                        fitToHeight: 0,
+                        margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 }
+                    }
+                });
+
+                worksheet.getRow(1).height = 24;
+                worksheet.getRow(2).height = 20;
+                worksheet.getRow(3).height = 20;
+
+                if (pemdaImgId !== null) {
+                    worksheet.addImage(pemdaImgId, { tl: { col: 0.25, row: 0.15 }, ext: { width: 48, height: 48 } });
+                }
+                if (sekolahImgId !== null) {
+                    worksheet.addImage(sekolahImgId, { tl: { col: 7.0, row: 0.15 }, ext: { width: 48, height: 48 } });
+                }
+
+                worksheet.mergeCells('A1:H1');
+                worksheet.getCell('A1').value = 'DAFTAR SERAH TERIMA RAPOR DAN SERTIFIKAT EKSTRAKURIKULER';
+                worksheet.getCell('A1').font = { name: 'Calibri', bold: true, size: 12 };
+                worksheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+
+                worksheet.mergeCells('A2:H2');
+                worksheet.getCell('A2').value = sekolah;
+                worksheet.getCell('A2').font = { name: 'Calibri', bold: true, size: 11 };
+                worksheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+
+                worksheet.mergeCells('A3:H3');
+                worksheet.getCell('A3').value = `TAHUN AJARAN ${tahun}`;
+                worksheet.getCell('A3').font = { name: 'Calibri', bold: true, size: 11 };
+                worksheet.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle' };
+
+                worksheet.mergeCells('A5:C5');
+                worksheet.getCell('A5').value = `KELAS : ${kelas}`;
+                worksheet.getCell('A5').font = { name: 'Calibri', bold: true, size: 11 };
+                worksheet.getCell('A5').alignment = { horizontal: 'left', vertical: 'middle' };
+
+                worksheet.mergeCells('F5:H5');
+                worksheet.getCell('F5').value = `SEMESTER : ${semester}`;
+                worksheet.getCell('F5').font = { name: 'Calibri', bold: true, size: 11 };
+                worksheet.getCell('F5').alignment = { horizontal: 'right', vertical: 'middle' };
+
+                worksheet.pageSetup.printTitlesRow = '6:7';
+                worksheet.getRow(6).height = 22;
+                worksheet.getRow(7).height = 20;
+
+                worksheet.mergeCells('A6:A7'); worksheet.getCell('A6').value = 'NO';
+                worksheet.mergeCells('B6:B7'); worksheet.getCell('B6').value = 'NAMA SISWA';
+                worksheet.mergeCells('C6:D6'); worksheet.getCell('C6').value = 'PENGAMBILAN';
+                worksheet.mergeCells('E6:F6'); worksheet.getCell('E6').value = 'PENYERAHAN';
+                worksheet.mergeCells('G6:G7'); worksheet.getCell('G6').value = 'SERTIFIKAT EKSKUL';
+                worksheet.mergeCells('H6:H7'); worksheet.getCell('H6').value = 'KET.';
+
+                worksheet.getCell('C7').value = 'TANGGAL';
+                worksheet.getCell('D7').value = 'TANDA TANGAN';
+                worksheet.getCell('E7').value = 'TANGGAL';
+                worksheet.getCell('F7').value = 'TANDA TANGAN';
+
+                for (let r = 6; r <= 7; r++) {
+                    for (let c = 1; c <= 8; c++) {
+                        const cell = worksheet.getCell(r, c);
+                        cell.font = { name: 'Calibri', bold: true, size: r === 7 ? 9.5 : 10 };
+                        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                        cell.border = {
+                            top: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' },
+                            bottom: { style: r === 7 ? 'double' : 'thin' }
+                        };
+                    }
+                }
+
+                list.forEach((student, idx) => {
+                    const rowNum = 8 + idx;
+                    const row = worksheet.getRow(rowNum);
+                    row.height = 64;
+                    row.customHeight = true;
+
+                    row.getCell(1).value = idx + 1;
+                    row.getCell(2).value = student.nama;
+                    row.getCell(3).value = '';
+                    row.getCell(4).value = `${idx + 1}`;
+                    row.getCell(5).value = '';
+                    row.getCell(6).value = `${idx + 1}`;
+                    row.getCell(7).value = '';
+                    row.getCell(8).value = '';
+
+                    for (let c = 1; c <= 8; c++) {
+                        const cell = row.getCell(c);
+                        cell.border = thinBorder;
+                        cell.font = { name: 'Calibri', size: 11 };
+                        cell.alignment = {
+                            horizontal: c === 2 ? 'left' : (c === 4 || c === 6 ? 'left' : 'center'),
+                            vertical: (c === 4 || c === 6) ? 'top' : 'middle'
+                        };
+                    }
+
+                    if (idx + 1 === 28 && list.length > 28) row.addPageBreak();
+                });
+
+                const signRow = 8 + list.length + 2;
+                worksheet.getCell(signRow, 6).value = tanggal;
+                worksheet.getCell(signRow + 1, 6).value = 'Wali Kelas';
+                worksheet.getCell(signRow + 5, 6).value = wk.nama;
+                worksheet.getCell(signRow + 5, 6).font = { name: 'Calibri', bold: true, underline: true };
+                worksheet.getCell(signRow + 6, 6).value = `NIP. ${wk.nip}`;
+
+                worksheet.getColumn(1).width = 5;
+                worksheet.getColumn(2).width = 34;
+                worksheet.getColumn(3).width = 12;
+                worksheet.getColumn(4).width = 17;
+                worksheet.getColumn(5).width = 12;
+                worksheet.getColumn(6).width = 17;
+                worksheet.getColumn(7).width = 12;
+                worksheet.getColumn(8).width = 11;
+            });
+
+            const buffer = await workbook.xlsx.writeBuffer();
+            const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Serah_Terima_Rapor_SEMUA_KELAS_${tahun.replace(/[/\\s]+/g, '-')}.xlsx`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showAlert('Berhasil Diunduh', `${kelasKeys.length} kelas digabung ke dalam 1 file Excel Serah Terima (${kelasKeys.join(', ')}).`, 'success');
         }
 
         function saveIdentity() {
